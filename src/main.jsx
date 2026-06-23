@@ -8,6 +8,11 @@ import GroupStage from "./ui/grupos.jsx";
 import KnockoutArena from "./ui/bracket.jsx";
 import MatchCenter from "./ui/fixture.jsx";
 import TeamModal from "./ui/TeamModal.jsx";
+import WorldCupHistory from "./ui/WorldCupHistory.jsx";
+import { useProfileStore } from "./entities/profile/store.js";
+import { ProfileSwitcher } from "./ui/ProfileSwitcher.jsx";
+import { ProfileSelector } from "./ui/ProfileSelector.jsx";
+
 
 export const DS = {
   colors: {
@@ -51,15 +56,9 @@ export const DS = {
   },
 };
 
-let _theme = "dark";
-export function useThemeContext() { return _theme; }
-
-function buildInitialResults() {
-  const map = {};
-  for (const m of MATCHES) {
-    map[m.id] = { ...m };
-  }
-  return map;
+export function useThemeContext() {
+  const profile = useProfileStore(s => s.profiles.find(p => p.id === s.activeProfileId));
+  return profile?.theme || "dark";
 }
 
 export function TeamFlag({ flagCode, flag, size = 32 }) {
@@ -255,9 +254,10 @@ const NAV_ITEMS = [
   { id: "knockout", label: "Eliminatorias", icon: "🎯" },
   { id: "teams", label: "Selecciones", icon: "🌍" },
   { id: "players", label: "Jugadores Destacados", icon: "⚽" },
+  { id: "history", label: "Historia", icon: "📜" },
 ];
 
-function NavBar({ current, onNav, theme, onThemeToggle, userName }) {
+function NavBar({ current, onNav, theme, onThemeToggle }) {
   const c = DS.colors[theme];
   return (
     <nav style={{
@@ -323,14 +323,7 @@ function NavBar({ current, onNav, theme, onThemeToggle, userName }) {
           ))}
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: "8px", flexShrink: 0, marginLeft: "8px" }}>
-          {userName && (
-            <div style={{
-              fontFamily: DS.fonts.body, fontSize: "0.72rem", color: c.textMuted,
-              background: theme === "dark" ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.04)",
-              padding: "4px 10px", borderRadius: "20px", border: `1px solid ${c.border}`,
-              whiteSpace: "nowrap",
-            }}>👤 {userName}</div>
-          )}
+          <ProfileSwitcher theme={theme} />
           <button
             onClick={onThemeToggle}
             aria-label={theme === "dark" ? "Activar modo claro" : "Activar modo oscuro"}
@@ -354,7 +347,6 @@ function LandingScreen({ onEnter, theme }) {
 
   const handleEnter = () => {
     if (!name.trim()) return;
-    localStorage.setItem("wc2026_user", name.trim());
     setStep("welcome");
     setTimeout(() => onEnter(name.trim()), 2000);
   };
@@ -501,7 +493,7 @@ function ExperienceHub({ theme, userName, onNav }) {
     { id: "groups", label: "Tabla de Grupos", icon: "📊", desc: "Posiciones en vivo" },
     { id: "knockout", label: "Eliminatorias", icon: "🎯", desc: "Bracket interactivo" },
     { id: "teams", label: "Selecciones", icon: "🌍", desc: "Las 48 selecciones" },
-    { id: "players", label: "Jugadores", icon: "⚽", desc: "Explorar plantel" },
+    { id: "history", label: "Historia", icon: "📜", desc: "Campeones del Mundo" },
   ];
   const stats = [
     { label: "Selecciones", value: "48", icon: "🌍" },
@@ -680,6 +672,11 @@ function NationalTeams({ theme, onNav }) {
         ))}
       </div>
       <div style={{
+        fontFamily: DS.fonts.body, fontSize: "0.7rem", color: c.textDim,
+        textAlign: "center", margin: "0 0 16px",
+        letterSpacing: "0.03em",
+      }}>Haz clic en cualquier selección para ver su plantilla completa</div>
+      <div style={{
         display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))",
         gap: "12px",
       }}>
@@ -836,19 +833,15 @@ function PlayersHub({ theme, results }) {
 
 
 export default function App() {
-  const savedUser = localStorage.getItem("wc2026_user");
-  const savedTheme = localStorage.getItem("wc2026_theme") || "dark";
-
-  const [theme, setTheme] = useState(savedTheme);
-  const [userName, setUserName] = useState(savedUser);
-  const [currentPage, setCurrentPage] = useState(savedUser ? "hub" : "landing");
-  const [results, setResults] = useState(() => {
-    try {
-      const saved = localStorage.getItem("wc2026_results");
-      if (saved) return JSON.parse(saved);
-    } catch {}
-    return buildInitialResults();
-  });
+  const profiles = useProfileStore(s => s.profiles);
+  const activeProfile = useProfileStore(s => s.profiles.find(p => p.id === s.activeProfileId));
+  const toggleTheme = useProfileStore(s => s.toggleTheme);
+  const updateResult = useProfileStore(s => s.updateResult);
+  const createProfile = useProfileStore(s => s.createProfile);
+  const theme = activeProfile?.theme || "dark";
+  const userName = activeProfile?.name || "";
+  const results = activeProfile?.results || {};
+  const [currentPage, setCurrentPage] = useState("hub");
 
   useEffect(() => {
     const link = document.createElement("link");
@@ -863,47 +856,21 @@ export default function App() {
     return () => { document.head.removeChild(link); document.head.removeChild(icon); };
   }, []);
 
-  useEffect(() => {
-    localStorage.setItem("wc2026_results", JSON.stringify(results));
-  }, [results]);
-
-  _theme = theme;
   const c = DS.colors[theme];
 
-  const toggleTheme = () => {
-    const next = theme === "dark" ? "light" : "dark";
-    setTheme(next);
-    localStorage.setItem("wc2026_theme", next);
-  };
-
-  const handleEnter = (name) => {
-    setUserName(name);
-    setCurrentPage("hub");
-  };
-
   const handleNav = (page) => setCurrentPage(page);
-
-  const handleUpdateResult = (matchId, updatedMatch) => {
-    setResults(prev => {
-      if (updatedMatch === undefined) {
-        const next = { ...prev };
-        delete next[matchId];
-        return next;
-      }
-      return { ...prev, [matchId]: updatedMatch };
-    });
-  };
 
   const renderPage = () => {
     const sharedProps = { theme };
     switch (currentPage) {
       case "hub": return <ExperienceHub {...sharedProps} userName={userName} onNav={handleNav} />;
       case "tournament": return <TournamentCenter {...sharedProps} />;
-      case "matches": return <MatchCenter {...sharedProps} results={results} onUpdateResult={handleUpdateResult} />;
+      case "matches": return <MatchCenter {...sharedProps} results={results} onUpdateResult={updateResult} />;
       case "groups": return <GroupStage {...sharedProps} results={results} />;
-      case "knockout": return <KnockoutArena {...sharedProps} results={results} onUpdateResult={handleUpdateResult} />;
+      case "knockout": return <KnockoutArena {...sharedProps} results={results} onUpdateResult={updateResult} />;
       case "teams": return <NationalTeams {...sharedProps} onNav={handleNav} />;
       case "players": return <PlayersHub {...sharedProps} results={results} />;
+      case "history": return <WorldCupHistory theme={theme} />;
       default: return <ExperienceHub {...sharedProps} userName={userName} onNav={handleNav} />;
     }
   };
@@ -929,8 +896,10 @@ export default function App() {
       }} />
       <Particles theme={theme} />
 
-      {currentPage === "landing" ? (
-        <LandingScreen onEnter={handleEnter} theme={theme} />
+      {profiles.length === 0 ? (
+        <LandingScreen onEnter={createProfile} theme={theme} />
+      ) : !activeProfile ? (
+        <ProfileSelector theme={theme} />
       ) : (
         <>
           <NavBar
@@ -938,7 +907,6 @@ export default function App() {
             onNav={handleNav}
             theme={theme}
             onThemeToggle={toggleTheme}
-            userName={userName}
           />
           <main style={{
             maxWidth: "1200px", margin: "0 auto",
